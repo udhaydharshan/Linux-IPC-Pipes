@@ -24,105 +24,161 @@ Testing the C Program for the desired output.
 # PROGRAM:
 
 ## C Program that illustrate communication between two process using unnamed pipes using Linux API system calls
-nano pipe.c
 
 ```
- #include <stdio.h>
- #include <unistd.h>
- #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+void server(int, int);
+void client(int, int);
 
 int main() {
-    int fd[2];
-    pid_t pid;
-    char message[] = "Hello rakesh";
-    char buffer[100];
-    pipe(fd);  // Create pipe
+    int p1[2], p2[2], pid;
+    pipe(p1);
+    pipe(p2);
     pid = fork();
-    
-    if(pid == 0) {
-        // Child - read from pipe
-        close(fd[1]);  // Close write end
-        read(fd[0], buffer, sizeof(buffer));
-        printf("Child read: %s\n", buffer);
-        close(fd[0]);
+
+    if (pid == 0) {
+        close(p1[1]); // child closes write end of pipe1
+        close(p2[0]); // child closes read end of pipe2
+        server(p1[0], p2[1]);
+        exit(0);
     }
-    else {
-        // Parent - write to pipe
-        close(fd[0]);  // Close read end
-        write(fd[1], message, strlen(message)+1);
-        printf("Parent wrote: %s\n", message);
-        close(fd[1]);
-        wait(NULL);
-    }
+
+    close(p1[0]); // parent closes read end of pipe1
+    close(p2[1]); // parent closes write end of pipe2
+    client(p1[1], p2[0]);
+    wait(NULL);
     return 0;
 }
 
+void server(int rfd, int wfd) {
+    int n;
+    char fname[2000], buff[2000];
+    n = read(rfd, fname, 2000);
+    fname[n] = '\0';
+    int fd = open(fname, O_RDONLY);
+    if (fd < 0)
+        write(wfd, "can't open", 9);
+    else {
+        n = read(fd, buff, 2000);
+        write(wfd, buff, n);
+        close(fd);
+    }
+}
+
+void client(int wfd, int rfd) {
+    int n;
+    char fname[2000], buff[2000];
+    printf("Enter filename: ");
+    scanf("%s", fname);
+    write(wfd, fname, 2000);
+    n = read(rfd, buff, 2000);
+    buff[n] = '\0';
+    write(1, buff, n);
+}
 ```
-gcc pipe.c -o pipe
-
-./pipe
-
-
-
 ## OUTPUT
 
-![Alt text](<Screenshot at 2026-03-12 06-52-28.png>)
+<img width="907" height="846" alt="image" src="https://github.com/user-attachments/assets/02f7e608-72e4-4f61-8917-0465893df1e1" />
+
 
 ## C Program that illustrate communication between two process using named pipes using Linux API system calls
 
-nano named_pipe.c
-
 ```
- #include <stdio.h>
- #include <unistd.h>
- #include <sys/types.h>
- #include <sys/stat.h>
- #include <fcntl.h>
- #include <string.h>
- #include <sys/wait.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <string.h>
+
+#define FIFO_FILE "/tmp/my_fifo"
+#define FILE_NAME "hello.txt"
+
+void server();
+void client();
 
 int main() {
-    int fd;
-    char *fifo = "myfifo";
-    char message[] = "Hello Rakesh";
-    char buffer[100];
     pid_t pid;
-    
-    // Create named pipe
-    mkfifo(fifo, 0666);
-    
-    pid = fork();
-    
-    if(pid == 0) {
-        // Child process - Reader
-        fd = open(fifo, O_RDONLY);
-        read(fd, buffer, sizeof(buffer));
-        printf("Child received: %s\n", buffer);
-        close(fd);
-    } 
-    else {
-        // Parent process - Writer
-        fd = open(fifo, O_WRONLY);
-        write(fd, message, strlen(message) + 1);
-        printf("Parent sent: %s\n", message);
-        close(fd);
-        wait(NULL);
-        unlink(fifo); // Remove named pipe
+
+    // Create FIFO if it doesn't exist
+    mkfifo(FIFO_FILE, 0666);
+
+    pid = fork();  // Create a child process
+
+    if (pid > 0) {
+        // Parent process acts as the server
+        sleep(1);  // Ensure client is ready
+        server();
+    } else if (pid == 0) {
+        // Child process acts as the client
+        client();
+    } else {
+        perror("Fork failed");
+        exit(EXIT_FAILURE);
     }
-    
-  
-  return 0;
+
+    return 0;
 }
 
+// Server: Reads from hello.txt and writes to FIFO
+void server() {
+    int fifo_fd, file_fd;
+    char buffer[1024];
+    ssize_t bytes_read;
+
+    file_fd = open(FILE_NAME, O_RDONLY);
+    if (file_fd == -1) {
+        perror("Error opening hello.txt");
+        exit(EXIT_FAILURE);
+    }
+
+    fifo_fd = open(FIFO_FILE, O_WRONLY);
+    if (fifo_fd == -1) {
+        perror("Error opening FIFO");
+        exit(EXIT_FAILURE);
+    }
+
+    while ((bytes_read = read(file_fd, buffer, sizeof(buffer))) > 0) {
+        write(fifo_fd, buffer, bytes_read);
+    }
+
+    close(file_fd);
+    close(fifo_fd);
+}
+
+// Client: Reads from FIFO and prints the content
+void client() {
+    int fifo_fd;
+    char buffer[1024];
+    ssize_t bytes_read;
+
+    fifo_fd = open(FIFO_FILE, O_RDONLY);
+    if (fifo_fd == -1) {
+        perror("Error opening FIFO");
+        exit(EXIT_FAILURE);
+    }
+
+    while ((bytes_read = read(fifo_fd, buffer, sizeof(buffer))) > 0) {
+        write(STDOUT_FILENO, buffer, bytes_read);
+    }
+
+    close(fifo_fd);
+}
 ```
-gcc named_pipe.c -o named_pipe
 
-./named_pipe
-
- 
 ## OUTPUT
 
-![Alt text](named.png)
+<img width="857" height="797" alt="image" src="https://github.com/user-attachments/assets/0460deef-d07d-41e7-aa0b-cd6a8919d8bc" />
+
 
 # RESULT:
 The program is executed successfully.
