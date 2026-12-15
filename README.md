@@ -119,7 +119,7 @@ gcc named_pipe.c -o named_pipe
 
 ./named_pipe
 
-
+ 
 ## OUTPUT
 
 ![Alt text](named.png)
